@@ -18,6 +18,8 @@ def emit(name, array, alignment='8'):
   print(".balign " + alignment)
   print("%s:" % name)
   bs = array.tobytes()
+  if len(bs) % 4:
+    bs = bs + b'\x00' * (4 - len(bs) % 4)
   for i in range(0, len(bs), 4):
     s = ""
     for n in range(4):

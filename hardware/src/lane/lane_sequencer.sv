@@ -550,17 +550,14 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
           // For VLXBLK, one index serves a whole block of 2**blk_log2
           // elements (blk_log2 carried in pe_req.stride), so the index
           // stream is vl >> blk_log2 elements long instead of vl.
-          begin : gen_idx_operand_req
-          automatic vlen_t idx_stream_len;
-          idx_stream_len = (pe_req.op == VLXBLK) ? (pe_req.vl >> pe_req.stride[3:0])
-                                                 : pe_req.vl;
           operand_request[SlideAddrGenA] = '{
             id       : pe_req.id,
             vs       : pe_req.vs2,
             eew      : pe_req.eew_vs2,
             conv     : pe_req.conversion_vs2,
             target_fu: MFPU_ADDRGEN,
-            vl       : idx_stream_len / NrLanes,
+            vl       : ((pe_req.op == VLXBLK) ? (pe_req.vl >> pe_req.stride[3:0])
+                                              : pe_req.vl) / NrLanes,
             scale_vl : pe_req.scale_vl,
             vstart   : vfu_operation_d.vstart,
             vtype    : pe_req.vtype,
@@ -570,10 +567,10 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
           };
           // Since this request goes outside of the lane, we might need to request an
           // extra operand regardless of whether it is valid in this lane or not.
-          if (operand_request[SlideAddrGenA].vl * NrLanes != idx_stream_len)
+          if (operand_request[SlideAddrGenA].vl * NrLanes !=
+              ((pe_req.op == VLXBLK) ? (pe_req.vl >> pe_req.stride[3:0]) : pe_req.vl))
             operand_request[SlideAddrGenA].vl += 1;
           operand_request_push[SlideAddrGenA] = pe_req.op inside {VLXE, VLXBLK};
-          end : gen_idx_operand_req
         end
 
         VFU_StoreUnit : begin

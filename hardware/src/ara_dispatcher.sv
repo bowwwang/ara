@@ -3409,6 +3409,22 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
                 // Carry blk_log2 in the stride field (unused by indexed ops)
                 ara_req.stride     = elen_t'(csr_blklog2_q);
                 ara_req_valid      = 1'b1;
+
+                // Wait until the back-end answers to acknowledge this
+                // instruction (mirrors the OpcodeLoadFp arm: memory ops are
+                // acknowledged to CVA6 only at completion).
+                if (ara_resp_valid) begin
+                  acc_resp_o.req_ready  = 1'b1;
+                  acc_resp_o.resp_valid = 1'b1;
+                  acc_resp_o.exception  = ara_resp.exception;
+                  ara_req_valid         = 1'b0;
+                  if (ara_resp.exception.valid) begin
+                    csr_vstart_d = ara_resp.exception_vstart;
+                    // VLXBLK reads a VRF index operand (vs2): flush on
+                    // exception, mirroring the indexed-load path.
+                    state_d = WAIT_IDLE_FLUSH;
+                  end
+                end
               end
               default: begin
                 acc_resp_o.req_ready  = 1'b1;
