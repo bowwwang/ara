@@ -40,3 +40,7 @@ def_args_conjugate_gradient	?= "128 0 0.5"
 def_args_lavamd      ?= "2 32 0.5 128"
 # VQ-GEMM: M N K D [CB_N]
 def_args_vqgemm      ?= "32 128 32 8"
+# MD cluster-pair gather: NC LIST [CUT2 BOX]
+def_args_mdgather    ?= "256 32"
+# Dictionary decompression: N_CODES K D
+def_args_dictdecode  ?= "8192 1024 4"
