@@ -72,10 +72,13 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
   vlen_t  csr_vstart_d, csr_vstart_q;
   vlen_t  csr_vl_d, csr_vl_q;
   vtype_t csr_vtype_d, csr_vtype_q;
+  // VLXBLK block length (log2 of elements per block; pow2 lengths only)
+  logic [3:0] csr_blklog2_d, csr_blklog2_q;
   vxsat_e csr_vxsat_d, csr_vxsat_q;
   vxrm_t  csr_vxrm_d, csr_vxrm_q;
 
   `FF(csr_vstart_q, csr_vstart_d, '0)
+  `FF(csr_blklog2_q, csr_blklog2_d, 4'd3)  // reset block length: 8 elements
   `FF(csr_vl_q, csr_vl_d, '0)
   `FF(csr_vtype_q, csr_vtype_d, '{vill: 1'b1, vsew: EW8, vlmul: LMUL_1, default: '0})
   `FF(csr_vxsat_q, csr_vxsat_d, '0)
@@ -400,6 +403,7 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
     illegal_insn_store = 1'b0;
     csr_vxsat_d      = csr_vxsat_q;
     csr_vxrm_d       = csr_vxrm_q;
+    csr_blklog2_d    = csr_blklog2_q;
 
     is_vload      = 1'b0;
     is_vstore     = 1'b0;
@@ -3364,6 +3368,56 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
           ////////////////////////////
           //  CSR Reads and Writes  //
           ////////////////////////////
+
+          ////////////////////////////////////////
+          //  Custom VLXBLK (custom-1, 0101011)  //
+          ////////////////////////////////////////
+
+          7'b0101011: begin
+            unique case ({instr.rtype.funct7, instr.rtype.funct3})
+              {7'h0F, 3'b000}: begin // vsetblklen rs1
+                // Config-style: update the block length, respond immediately.
+                // Normalize to floor(log2(rs1)) - power-of-two block lengths
+                // only, so the address path stays shift/mask (rs1==0 -> 1).
+                is_config             = 1'b1;
+                acc_resp_o.resp_valid = 1'b1;
+                csr_blklog2_d = '0;
+                for (int unsigned b = 0; b < $bits(vlen_t); b++)
+                  if (acc_req_i.rs1[b])
+                    csr_blklog2_d = 4'(b);
+              end
+              {7'h0C, 3'b000},
+              {7'h0C, 3'b101}: begin // vlxblkei8.v / vlxblkei16.v
+                // Indexed block load: one index per block of 2**blk_log2
+                // elements; blocks contiguous at the destination. Mirrors the
+                // VLXE (indexed) path; the encoding has no vm field (unmasked).
+                is_vload = 1'b1;
+
+                // Wait before acknowledging this instruction
+                acc_resp_o.req_ready = 1'b0;
+
+                ara_req.vd         = instr.instr[11:7];
+                ara_req.use_vd     = 1'b1;
+                ara_req.vm         = 1'b1;
+                ara_req.scalar_op  = acc_req_i.rs1;
+                ara_req.op         = VLXBLK;
+                ara_req.vs2        = instr.instr[24:20];
+                ara_req.use_vs2    = 1'b1;
+                ara_req.vtype.vsew = csr_vtype_q.vsew;
+                ara_req.eew_vs2    = (instr.rtype.funct3 == 3'b000) ? EW8 : EW16;
+                ara_req.scale_vl   = 1'b0;
+                // Carry blk_log2 in the stride field (unused by indexed ops)
+                ara_req.stride     = elen_t'(csr_blklog2_q);
+                ara_req_valid      = 1'b1;
+              end
+              default: begin
+                acc_resp_o.req_ready  = 1'b1;
+                acc_resp_o.resp_valid = 1'b1;
+                illegal_insn          = 1'b1;
+                ara_req_valid         = 1'b0;
+              end
+            endcase
+          end
 
           riscv::OpcodeSystem: begin
             // CSR ops have semantic dependency from vector instrucitons.

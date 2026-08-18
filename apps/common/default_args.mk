@@ -38,3 +38,5 @@ def_args_spmv        ?= "128 128 0.6"
 def_args_conjugate_gradient	?= "128 0 0.5"
 # box1d, particles_per_box, alpha, maxelm
 def_args_lavamd      ?= "2 32 0.5 128"
+# VQ-GEMM: M N K D [CB_N]
+def_args_vqgemm      ?= "32 128 32 8"

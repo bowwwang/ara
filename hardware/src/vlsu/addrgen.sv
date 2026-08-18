@@ -309,7 +309,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
           lookahead_len_d     = (pe_req_i.vl - pe_req_i.vstart) << unsigned'(pe_req_i.vtype.vsew[1:0]);
 
           case (pe_req_i.op)
-            VLXE, VSXE: begin
+            VLXE, VLXBLK, VSXE: begin
               state_d = ADDRGEN_IDX_OP;
 
               // Load element pointers
@@ -337,7 +337,12 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
               endcase
 
               // Load element counter
-              idx_op_cnt_d = pe_req_i.vl - pe_req_i.vstart;
+              // For VLXBLK this counts INDICES (one per block of
+              // 2**blk_log2 elements; blk_log2 carried in pe_req.stride).
+              // NOTE: vstart != 0 is not supported for VLXBLK.
+              idx_op_cnt_d = (pe_req_i.op == VLXBLK)
+                           ? (pe_req_i.vl >> pe_req_i.stride[3:0])
+                           : (pe_req_i.vl - pe_req_i.vstart);
             end
             default: state_d = ADDRGEN;
           endcase
@@ -354,7 +359,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
           // Strided: address = base + (vstart * stride)
           VLSE, VSSE: vaddr_start = lookahead_addr_se_q;
           // Indexed: let the next stage take care of vstart
-          VLXE, VSXE: vaddr_start = pe_req_q.scalar_op;
+          VLXE, VLXBLK, VSXE: vaddr_start = pe_req_q.scalar_op;
           default   : vaddr_start = '0;
         endcase // pe_req_q.op
 
@@ -472,7 +477,14 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
           endcase
 
           // Compose the address
-          idx_final_vaddr_d = pe_req_q.scalar_op + idx_vaddr;
+          // VLXBLK: the (zero-extended) index selects a BLOCK, scaled by the
+          // block byte size 2**(blk_log2 + vsew); regular indexed ops use the
+          // index as a byte offset.
+          if (pe_req_q.op == VLXBLK)
+            idx_final_vaddr_d = pe_req_q.scalar_op
+              + (idx_vaddr << (pe_req_q.stride[3:0] + pe_req_q.vtype.vsew[1:0]));
+          else
+            idx_final_vaddr_d = pe_req_q.scalar_op + idx_vaddr;
 
           // When the data is accepted
           if (idx_vaddr_ready_q) begin
@@ -957,16 +969,46 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
               // NOTE: address translation is not yet been implemented/tested for indexed
 
               automatic logic [CVA6Cfg.PLEN-1:0] idx_final_paddr;
+              // Per-transaction geometry: for regular indexed ops each index
+              // moves one element (single beat, size = vew). For VLXBLK each
+              // index moves one BLOCK of 2**(blk_log2 + vsew) bytes: issued as
+              // one AXI burst of full-width beats (or a single narrow beat if
+              // the block is smaller than the bus). blk_log2 is carried in
+              // pe_req_q.stride.
+              automatic logic [3:0]              idx_txn_size;   // AXI size (log2 bytes/beat)
+              automatic logic [7:0]              idx_txn_len;    // AXI len (beats - 1)
+              automatic logic [12:0]             idx_txn_bytes;  // total bytes this transaction
               //////////////////////
               //  Indexed access  //
               //////////////////////
+
+              if (pe_req_q.op == VLXBLK) begin : blk_txn_geometry
+                automatic logic [3:0] blk_bytes_log;
+                blk_bytes_log = pe_req_q.stride[3:0] + {2'b00, pe_req_q.vtype.vsew[1:0]};
+                idx_txn_bytes = 13'd1 << blk_bytes_log;
+                if (blk_bytes_log > $clog2(AxiDataWidth/8)) begin
+                  // Multi-beat burst of full-width beats
+                  idx_txn_size = $clog2(AxiDataWidth/8);
+                  idx_txn_len  = (idx_txn_bytes >> $clog2(AxiDataWidth/8)) - 1;
+                end else begin
+                  // Single beat, possibly narrower than the bus
+                  idx_txn_size = blk_bytes_log;
+                  idx_txn_len  = '0;
+                end
+              end : blk_txn_geometry
+              else begin : elem_txn_geometry
+                idx_txn_size  = {2'b00, axi_addrgen_q.vew[1:0]};
+                idx_txn_len   = '0;
+                idx_txn_bytes = 13'd1 << axi_addrgen_q.vew[1:0];
+              end : elem_txn_geometry
 
               // TODO: check if idx_vaddr_valid_q is stable
               if (idx_vaddr_valid_q) begin : if_idx_vaddr_valid_q
                 // Check if the virtual address generates an exception
                 // NOTE: we can do this even before address translation, since the
                 //       page offset (2^12) is the same for both physical and virtual addresses
-                if (is_addr_error(idx_final_vaddr_q, axi_addrgen_q.vew[1:0])) begin : eew_misaligned_error
+                // Blocks/elements must be naturally aligned to the transaction size
+                if (|(idx_final_vaddr_q & ((64'd1 << idx_txn_size) - 1))) begin : eew_misaligned_error
                   // Generate an error
                   idx_op_error_d          = 1'b1;
                   // Forward next vstart info to the dispatcher
@@ -982,8 +1024,8 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
                   if (axi_addrgen_q.is_load) begin
                     axi_ar_o = '{
                       addr   : idx_final_paddr,
-                      len    : 0,
-                      size   : axi_addrgen_q.vew,
+                      len    : idx_txn_len,
+                      size   : idx_txn_size,
                       cache  : CACHE_MODIFIABLE,
                       burst  : BURST_INCR,
                       default: '0
@@ -993,8 +1035,8 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
                   else begin
                     axi_aw_o = '{
                       addr   : idx_final_paddr,
-                      len    : 0,
-                      size   : axi_addrgen_q.vew,
+                      len    : idx_txn_len,
+                      size   : idx_txn_size,
                       cache  : CACHE_MODIFIABLE,
                       burst  : BURST_INCR,
                       default: '0
@@ -1004,15 +1046,15 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
                   // Prepare the request for the load or store unit
                   axi_addrgen_queue = '{
                     addr         : idx_final_paddr,
-                    size         : axi_addrgen_q.vew,
-                    len          : 0,
+                    size         : idx_txn_size,
+                    len          : idx_txn_len,
                     is_load      : axi_addrgen_q.is_load,
                     is_exception : 1'b0
                   };
 
                   // Account for the requested operands
                   // This should never overflow
-                  len_temp = axi_addrgen_q.len - (1 << axi_addrgen_q.vew);
+                  len_temp = axi_addrgen_q.len - idx_txn_bytes;
                 end : aligned_vaddress
               end : if_idx_vaddr_valid_q
             end : indexed_data

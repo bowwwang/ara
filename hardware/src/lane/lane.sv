@@ -625,7 +625,7 @@ module lane import ara_pkg::*; import rvv_pkg::*; #(
           sldu_addrgen_sel_d = SLDU_SEL;
           sldu_addrgen_arbiter_push = 1'b1;
         end
-        VLXE, VSXE: begin
+        VLXE, VLXBLK, VSXE: begin
           sldu_addrgen_sel_d = ADDRGEN_SEL;
           sldu_addrgen_arbiter_push = 1'b1;
         end

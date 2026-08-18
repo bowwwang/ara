@@ -112,6 +112,25 @@ module cva6_accel_first_pass_decoder import rvv_pkg::*; import ariane_pkg::*; #(
         endcase
       end
 
+      // Custom VLXBLK extension (custom-1 opcode): indexed block loads and
+      // the block-length configuration instruction. funct7 0x0C = vlxblkei8/16
+      // (funct3 000/101 = index EEW), funct7 0x0F = vsetblklen.
+      7'b0101011: begin
+        unique case ({instr_scalar.rtype.funct7, instr_scalar.rtype.funct3})
+          {7'h0C, 3'b000},
+          {7'h0C, 3'b101}: begin // vlxblkei8.v / vlxblkei16.v
+            is_accel_o = 1'b1;
+            is_rs1     = 1'b1;
+            is_load    = 1'b1;
+          end
+          {7'h0F, 3'b000}: begin // vsetblklen
+            is_accel_o = 1'b1;
+            is_rs1     = 1'b1;
+          end
+          default:;
+        endcase
+      end
+
       // CSRR/W instructions into vector CSRs
       riscv::OpcodeSystem: begin
         case (instr.i_type.funct3)

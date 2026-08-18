@@ -169,7 +169,10 @@ package ara_pkg;
     // Slide instructions
     VSLIDEUP, VSLIDEDOWN,
     // Load instructions
-    VLE, VLSE, VLXE,
+    // VLXBLK: custom indexed block load (one index per block of 2**blk_log2
+    // elements, blocks contiguous at the destination). Placed inside the
+    // [VLE:VLXE] range so is_load()/vfu() range checks cover it.
+    VLE, VLSE, VLXBLK, VLXE,
     // Store instructions
     VSE, VSSE, VSXE
   } ara_op_e;
