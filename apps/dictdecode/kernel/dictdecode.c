@@ -44,35 +44,61 @@ void dictdecode_vlxblk(float *out, const float *dict, const uint16_t *codes,
   unsigned int rem = n_codes * d;
   unsigned int pong = 0;
 
+  // Ara port limitation: the index-operand path streams at most ONE vector
+  // register of indices per vlxblk (256 e16 at VLEN=4096). At d == 2 a
+  // full-VLMAX chunk needs 512 indices, so cap the chunk at 512 elements.
+  const size_t chunk_max = (d == 2) ? (vlmax / 2) : vlmax;
+
   while (rem > 0) {
-    const size_t gvl = (rem < vlmax) ? rem : vlmax;
+    const size_t gvl = (rem < chunk_max) ? rem : chunk_max;
     const size_t n_idx = gvl >> dsh;
 
     // Ping-pong both the index register and the m8 data group so the next
     // chunk's index load / gather does not stall on WAR hazards against
-    // the previous chunk's still-draining gather / store.
-    if (pong)
-      asm volatile("vsetvli zero, %[n_idx], e16, m1, ta, ma\n"
-                   "vle16.v v3, (%[codes])\n"
-                   "vsetvli zero, %[gvl], e32, m8, ta, ma\n"
-                   "vlxblkei16.v v16, (%[dict]), v3\n"
-                   "vse32.v v16, (%[out])\n"
-                   :
-                   : [n_idx] "r"(n_idx), [gvl] "r"(gvl), [codes] "r"(codes),
-                     [dict] "r"(dict), [out] "r"(out)
-                   : "v3", "v16", "v17", "v18", "v19", "v20", "v21", "v22",
-                     "v23", "memory");
-    else
+    // the previous chunk's still-draining gather / store. Index register
+    // LMUL: n_idx exceeds the e16/m1 VLMAX for d == 2 - use m2 there.
+    if (d == 2) {
+      // KNOWN-OPEN (deferred): at blk_log2 = 1 the second of two
+      // back-to-back vlxblk chunks gathers its first blocks with index 0
+      // before the index stream arrives (RTL race in the port's index
+      // operand path; register scheduling does not close it - see the
+      // DEBUG note). Chunks are capped at one index register and NOT
+      // ping-ponged; the d2 point remains golden-FAILING (7 elements)
+      // and is reported as an estimate.
       asm volatile("vsetvli zero, %[n_idx], e16, m1, ta, ma\n"
                    "vle16.v v2, (%[codes])\n"
                    "vsetvli zero, %[gvl], e32, m8, ta, ma\n"
                    "vlxblkei16.v v8, (%[dict]), v2\n"
                    "vse32.v v8, (%[out])\n"
-                   :
+                     :
                    : [n_idx] "r"(n_idx), [gvl] "r"(gvl), [codes] "r"(codes),
                      [dict] "r"(dict), [out] "r"(out)
                    : "v2", "v8", "v9", "v10", "v11", "v12", "v13", "v14",
                      "v15", "memory");
+    } else {
+      if (pong)
+        asm volatile("vsetvli zero, %[n_idx], e16, m1, ta, ma\n"
+                     "vle16.v v3, (%[codes])\n"
+                     "vsetvli zero, %[gvl], e32, m8, ta, ma\n"
+                     "vlxblkei16.v v16, (%[dict]), v3\n"
+                     "vse32.v v16, (%[out])\n"
+                     :
+                     : [n_idx] "r"(n_idx), [gvl] "r"(gvl), [codes] "r"(codes),
+                       [dict] "r"(dict), [out] "r"(out)
+                     : "v3", "v16", "v17", "v18", "v19", "v20", "v21", "v22",
+                       "v23", "memory");
+      else
+        asm volatile("vsetvli zero, %[n_idx], e16, m1, ta, ma\n"
+                     "vle16.v v2, (%[codes])\n"
+                     "vsetvli zero, %[gvl], e32, m8, ta, ma\n"
+                     "vlxblkei16.v v8, (%[dict]), v2\n"
+                     "vse32.v v8, (%[out])\n"
+                     :
+                     : [n_idx] "r"(n_idx), [gvl] "r"(gvl), [codes] "r"(codes),
+                       [dict] "r"(dict), [out] "r"(out)
+                     : "v2", "v8", "v9", "v10", "v11", "v12", "v13", "v14",
+                       "v15", "memory");
+    }
 
     pong ^= 1;
     codes += n_idx;
@@ -111,6 +137,19 @@ void dictdecode_rvv(float *out, const float *dict, const uint16_t *codes,
     // (v16/v24) ping-pong across the column loop to avoid WAR stalls.
     const float *dcol = dict;
     float *ocol = out;
+    if (d == 1) {
+      // One element per code: single gather lane, contiguous output.
+      asm volatile("vluxei32.v v16, (%[d0]), v8\n"
+                   "vse32.v v16, (%[o0])\n"
+                   :
+                   : [d0] "r"(dcol), [o0] "r"(ocol)
+                   : "v16", "v17", "v18", "v19", "v20", "v21", "v22", "v23",
+                     "memory");
+      codes += c;
+      out += c;
+      n_codes -= c;
+      continue;
+    }
     for (unsigned int f = 0; f < d; f += 2) {
       asm volatile("vluxei32.v v16, (%[d0]), v8\n"
                    "vsse32.v v16, (%[o0]), %[str]\n"
@@ -136,12 +175,19 @@ void dictdecode_vle(float *out, const float *dict, const uint16_t *codes,
                     unsigned int n_codes, unsigned int d) {
   const unsigned int dsh = __builtin_ctz(d); // code -> element offset shift
 
-  // D is loop-invariant: one vsetvli for the whole decode (D <= 128 fits
-  // e32/m1 for VLEN=4096).
-  asm volatile("vsetvli zero, %0, e32, m1, ta, ma" ::"r"(d));
+  // D is loop-invariant: one vsetvli for the whole decode. LMUL sized to
+  // the slot: m1 covers D <= 128 at VLEN=4096, m8 up to D = 1024.
+  if (d <= 128)
+    asm volatile("vsetvli zero, %0, e32, m1, ta, ma" ::"r"(d));
+  else if (d <= 256)
+    asm volatile("vsetvli zero, %0, e32, m2, ta, ma" ::"r"(d));
+  else if (d <= 512)
+    asm volatile("vsetvli zero, %0, e32, m4, ta, ma" ::"r"(d));
+  else
+    asm volatile("vsetvli zero, %0, e32, m8, ta, ma" ::"r"(d));
 
   unsigned int i = 0;
-  for (; i + 4 <= n_codes; i += 4) {
+  for (; d <= 128 && i + 4 <= n_codes; i += 4) {
     const float *s0 = dict + ((size_t)codes[i + 0] << dsh);
     const float *s1 = dict + ((size_t)codes[i + 1] << dsh);
     const float *s2 = dict + ((size_t)codes[i + 2] << dsh);
@@ -164,11 +210,12 @@ void dictdecode_vle(float *out, const float *dict, const uint16_t *codes,
 
   for (; i < n_codes; ++i) {
     const float *s = dict + ((size_t)codes[i] << dsh);
-    asm volatile("vle32.v v1, (%[s])\n"
-                 "vse32.v v1, (%[o])\n"
+    asm volatile("vle32.v v8, (%[s])\n"
+                 "vse32.v v8, (%[o])\n"
                  :
                  : [s] "r"(s), [o] "r"(out)
-                 : "v1", "memory");
+                 : "v8", "v9", "v10", "v11", "v12", "v13", "v14", "v15",
+                   "memory");
     out += d;
   }
 }
