@@ -139,11 +139,17 @@ void vrfload_vle(const float *dict, const uint16_t *codes,
                  unsigned int n_codes, unsigned int d) {
   const unsigned int dsh = __builtin_ctz(d);
 
-  if (d <= 128)
+  // LMUL from the RUNTIME register capacity, not a hardcoded VLEN: a
+  // threshold assuming VLEN=4096 silently clamps vl on smaller-VLEN
+  // configs and half the block never loads (the recurring vsetvli-clamp
+  // bug class; bit-exact failures start exactly at element VLEN/32).
+  unsigned int epr; // e32 elements per single register (VLMAX at m1)
+  asm volatile("vsetvli %0, zero, e32, m1, ta, ma" : "=r"(epr));
+  if (d <= epr)
     asm volatile("vsetvli zero, %0, e32, m1, ta, ma" ::"r"(d));
-  else if (d <= 256)
+  else if (d <= 2 * epr)
     asm volatile("vsetvli zero, %0, e32, m2, ta, ma" ::"r"(d));
-  else if (d <= 512)
+  else if (d <= 4 * epr)
     asm volatile("vsetvli zero, %0, e32, m4, ta, ma" ::"r"(d));
   else
     asm volatile("vsetvli zero, %0, e32, m8, ta, ma" ::"r"(d));
@@ -151,7 +157,7 @@ void vrfload_vle(const float *dict, const uint16_t *codes,
   unsigned int i = 0;
   // x4 unroll over distinct single registers (m1 only; larger slots use
   // the m8-aligned rotating loop below).
-  for (; d <= 128 && i + 4 <= n_codes; i += 4) {
+  for (; d <= epr && i + 4 <= n_codes; i += 4) {
     const float *s0 = dict + ((size_t)codes[i + 0] << dsh);
     const float *s1 = dict + ((size_t)codes[i + 1] << dsh);
     const float *s2 = dict + ((size_t)codes[i + 2] << dsh);

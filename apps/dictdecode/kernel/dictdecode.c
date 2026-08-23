@@ -175,19 +175,22 @@ void dictdecode_vle(float *out, const float *dict, const uint16_t *codes,
                     unsigned int n_codes, unsigned int d) {
   const unsigned int dsh = __builtin_ctz(d); // code -> element offset shift
 
-  // D is loop-invariant: one vsetvli for the whole decode. LMUL sized to
-  // the slot: m1 covers D <= 128 at VLEN=4096, m8 up to D = 1024.
-  if (d <= 128)
+  // D is loop-invariant: one vsetvli for the whole decode. LMUL from the
+  // RUNTIME register capacity (hardcoded VLEN thresholds silently clamp
+  // vl on smaller-VLEN configs — half the block never loads).
+  unsigned int epr; // e32 elements per single register (VLMAX at m1)
+  asm volatile("vsetvli %0, zero, e32, m1, ta, ma" : "=r"(epr));
+  if (d <= epr)
     asm volatile("vsetvli zero, %0, e32, m1, ta, ma" ::"r"(d));
-  else if (d <= 256)
+  else if (d <= 2 * epr)
     asm volatile("vsetvli zero, %0, e32, m2, ta, ma" ::"r"(d));
-  else if (d <= 512)
+  else if (d <= 4 * epr)
     asm volatile("vsetvli zero, %0, e32, m4, ta, ma" ::"r"(d));
   else
     asm volatile("vsetvli zero, %0, e32, m8, ta, ma" ::"r"(d));
 
   unsigned int i = 0;
-  for (; d <= 128 && i + 4 <= n_codes; i += 4) {
+  for (; d <= epr && i + 4 <= n_codes; i += 4) {
     const float *s0 = dict + ((size_t)codes[i + 0] << dsh);
     const float *s1 = dict + ((size_t)codes[i + 1] << dsh);
     const float *s2 = dict + ((size_t)codes[i + 2] << dsh);
