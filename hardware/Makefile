@@ -30,6 +30,11 @@ include $(abspath $(ROOT_DIR)/../config/$(config).mk)
 # Overridable per invocation: make verilate config=4_lanes l2_latency=64
 l2_latency ?= 0
 
+# Outstanding-transaction knobs (MLP sensitivity studies). Raise BOTH:
+# the xbar cap and the addrgen burst-descriptor queue bind at the same value.
+axi_max_trans   ?= 4
+vaddrgen_qdepth ?= 4
+
 # Clang flags for Verilator command
 ifneq (${CLANG_PATH},)
 	CLANG_CXXFLAGS := -CFLAGS "-nostdinc++ -isystem $(CLANG_PATH)/include/c++/v1"
@@ -111,6 +116,7 @@ vlog_args += -work $(library)
 # Bender
 # Defines
 bender_defs += --define NR_LANES=$(nr_lanes) --define VLEN=$(vlen) --define ARIANE_ACCELERATOR_PORT=1
+bender_defs += --define VADDRGEN_QDEPTH=$(vaddrgen_qdepth)
 bender_defs_veril := $(bender_defs) --define COMMON_CELLS_ASSERTS_OFF
 # Targets
 bender_common_targs := -t rtl -t cv64a6_imafdcv_sv39 -t tech_cells_generic_include_tc_sram -t tech_cells_generic_include_tc_clk -t exclude_first_pass_decoder
@@ -194,6 +200,7 @@ $(veril_library)/V$(veril_top): $(config_file) Makefile ../Bender.yml $(shell fi
   -GNrLanes=$(nr_lanes)                                                         \
   -GVLEN=$(vlen)                                                                \
   -GL2Latency=$(l2_latency)                                                     \
+  -GAxiMaxTrans=$(axi_max_trans)                                                \
   -O3                                                                           \
   $(if $(trace),,--hierarchical) \
   -Wno-fatal                                                                    \

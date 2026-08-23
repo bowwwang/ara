@@ -106,7 +106,14 @@ package ara_pkg;
   localparam int unsigned ValuInsnQueueDepth = 4;
   localparam int unsigned VlduInsnQueueDepth = 4;
   localparam int unsigned VstuInsnQueueDepth = 4;
+  // Outstanding-burst capacity of the addrgen->VLDU/VSTU descriptor queue.
+  // Overridable for memory-level-parallelism sensitivity studies (raise
+  // together with the SoC xbar MaxMstTrans/MaxSlvTrans).
+`ifdef VADDRGEN_QDEPTH
+  localparam int unsigned VaddrgenInsnQueueDepth = `VADDRGEN_QDEPTH;
+`else
   localparam int unsigned VaddrgenInsnQueueDepth = 4;
+`endif
   localparam int unsigned SlduInsnQueueDepth = 2;
   localparam int unsigned NoneInsnQueueDepth = 1;
   // Ara supports MaskuInsnQueueDepth = 1 only.

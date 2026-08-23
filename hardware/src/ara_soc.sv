@@ -31,6 +31,10 @@ module ara_soc import axi_pkg::*; import ara_pkg::*; #(
     // Added L2 access latency in cycles (0 = pass-through). Injected as a
     // full-bandwidth delay line on the R/B channels (sensitivity studies).
     parameter  int           unsigned L2Latency    = 0,
+    // Outstanding-transaction cap of the SoC crossbar (per port, per AXI ID).
+    // Ara's addrgen issues all vector reads on one ID, so this directly caps
+    // vector memory-level parallelism; raise together with VADDRGEN_QDEPTH.
+    parameter  int           unsigned AxiMaxTrans  = 4,
     // Dependant parameters. DO NOT CHANGE!
     localparam type                   axi_data_t   = logic [AxiDataWidth-1:0],
     localparam type                   axi_strb_t   = logic [AxiDataWidth/8-1:0],
@@ -137,8 +141,8 @@ module ara_soc import axi_pkg::*; import ara_pkg::*; #(
   localparam axi_pkg::xbar_cfg_t XBarCfg = '{
     NoSlvPorts        : NrAXIMasters,
     NoMstPorts        : NrAXISlaves,
-    MaxMstTrans       : 4,
-    MaxSlvTrans       : 4,
+    MaxMstTrans       : AxiMaxTrans,
+    MaxSlvTrans       : AxiMaxTrans,
     FallThrough       : 1'b0,
     LatencyMode       : axi_pkg::CUT_MST_PORTS,
     PipelineStages    : 0,
