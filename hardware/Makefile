@@ -26,6 +26,10 @@ endif
 config_file := $(ROOT_DIR)/../config/$(config).mk
 include $(abspath $(ROOT_DIR)/../config/$(config).mk)
 
+# Added L2 access latency in cycles (sensitivity studies; 0 = pass-through).
+# Overridable per invocation: make verilate config=4_lanes l2_latency=64
+l2_latency ?= 0
+
 # Clang flags for Verilator command
 ifneq (${CLANG_PATH},)
 	CLANG_CXXFLAGS := -CFLAGS "-nostdinc++ -isystem $(CLANG_PATH)/include/c++/v1"
@@ -189,6 +193,7 @@ $(veril_library)/V$(veril_top): $(config_file) Makefile ../Bender.yml $(shell fi
 	$(veril_path)/verilator -f $(veril_library)/bender_script_$(config)           \
   -GNrLanes=$(nr_lanes)                                                         \
   -GVLEN=$(vlen)                                                                \
+  -GL2Latency=$(l2_latency)                                                     \
   -O3                                                                           \
   $(if $(trace),,--hierarchical) \
   -Wno-fatal                                                                    \

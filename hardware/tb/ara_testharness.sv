@@ -11,6 +11,7 @@ module ara_testharness #(
     // Ara-specific parameters
     parameter int unsigned NrLanes      = 0,
     parameter int unsigned VLEN         = 0,
+    parameter int unsigned L2Latency    = 0,
     // AXI Parameters
     parameter int unsigned AxiUserWidth = 1,
     parameter int unsigned AxiIdWidth   = 5,
@@ -69,6 +70,7 @@ module ara_testharness #(
   ara_soc #(
     .NrLanes     (NrLanes      ),
     .VLEN        (VLEN         ),
+    .L2Latency   (L2Latency    ),
     .AxiAddrWidth(AxiAddrWidth ),
     .AxiDataWidth(AxiDataWidth ),
     .AxiIdWidth  (AxiIdWidth   ),

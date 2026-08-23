@@ -28,6 +28,9 @@ module ara_soc import axi_pkg::*; import ara_pkg::*; #(
     parameter  int           unsigned AxiRespDelay = 200,
     // Main memory
     parameter  int           unsigned L2NumWords   = (2**22) / NrLanes,
+    // Added L2 access latency in cycles (0 = pass-through). Injected as a
+    // full-bandwidth delay line on the R/B channels (sensitivity studies).
+    parameter  int           unsigned L2Latency    = 0,
     // Dependant parameters. DO NOT CHANGE!
     localparam type                   axi_data_t   = logic [AxiDataWidth-1:0],
     localparam type                   axi_strb_t   = logic [AxiDataWidth/8-1:0],
@@ -206,6 +209,95 @@ module ara_soc import axi_pkg::*; import ara_pkg::*; #(
     .mst_resp_i(l2mem_wide_axi_resp_wo_atomics)
   );
 
+  // Pipelined L2 latency injector (sensitivity studies). Adds L2Latency
+  // cycles to every R and B beat through a full-bandwidth delay line:
+  // the first beat of a burst arrives L2Latency cycles later, subsequent
+  // beats stream back-to-back. Requests pass through untouched, so this
+  // models memory-access latency at unchanged channel bandwidth (unlike
+  // axi_delayer/stream_delay, which serialize to one beat per delay).
+  soc_wide_req_t  l2mem_wide_axi_req_delayed;
+  soc_wide_resp_t l2mem_wide_axi_resp_predelay;
+
+  if (L2Latency == 0) begin : gen_no_l2_latency
+    assign l2mem_wide_axi_req_delayed      = l2mem_wide_axi_req_wo_atomics;
+    assign l2mem_wide_axi_resp_wo_atomics  = l2mem_wide_axi_resp_predelay;
+  end else begin : gen_l2_latency
+    // Depth covers L2Latency cycles of full-rate beats, so the line
+    // itself never becomes the bandwidth bottleneck.
+    localparam int unsigned DelayDepth = L2Latency + 4;
+    localparam int unsigned PtrW       = $clog2(DelayDepth);
+
+    logic [63:0] cycle_q;
+    `FF(cycle_q, cycle_q + 64'd1, '0)
+
+    // R-channel delay line
+    soc_wide_r_chan_t          r_data_q [DelayDepth];
+    logic [DelayDepth-1:0][63:0] r_due_q;
+    logic [PtrW-1:0]           r_wptr_q, r_rptr_q;
+    logic [PtrW:0]             r_cnt_q;
+    logic r_push, r_pop, r_full, r_out_valid;
+
+    assign r_full      = (r_cnt_q == DelayDepth);
+    assign r_push      = l2mem_wide_axi_resp_predelay.r_valid && !r_full;
+    assign r_out_valid = (r_cnt_q != '0) && (cycle_q >= r_due_q[r_rptr_q]);
+    assign r_pop       = r_out_valid && l2mem_wide_axi_req_wo_atomics.r_ready;
+
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        r_wptr_q <= '0; r_rptr_q <= '0; r_cnt_q <= '0;
+      end else begin
+        if (r_push) begin
+          r_data_q[r_wptr_q] <= l2mem_wide_axi_resp_predelay.r;
+          r_due_q[r_wptr_q]  <= cycle_q + 64'(L2Latency);
+          r_wptr_q           <= (r_wptr_q == PtrW'(DelayDepth-1)) ? '0 : r_wptr_q + 1'b1;
+        end
+        if (r_pop)
+          r_rptr_q <= (r_rptr_q == PtrW'(DelayDepth-1)) ? '0 : r_rptr_q + 1'b1;
+        r_cnt_q <= r_cnt_q + (PtrW+1)'(r_push) - (PtrW+1)'(r_pop);
+      end
+    end
+
+    // B-channel delay line
+    soc_wide_b_chan_t          b_data_q [DelayDepth];
+    logic [DelayDepth-1:0][63:0] b_due_q;
+    logic [PtrW-1:0]           b_wptr_q, b_rptr_q;
+    logic [PtrW:0]             b_cnt_q;
+    logic b_push, b_pop, b_full, b_out_valid;
+
+    assign b_full      = (b_cnt_q == DelayDepth);
+    assign b_push      = l2mem_wide_axi_resp_predelay.b_valid && !b_full;
+    assign b_out_valid = (b_cnt_q != '0) && (cycle_q >= b_due_q[b_rptr_q]);
+    assign b_pop       = b_out_valid && l2mem_wide_axi_req_wo_atomics.b_ready;
+
+    always_ff @(posedge clk_i or negedge rst_ni) begin
+      if (!rst_ni) begin
+        b_wptr_q <= '0; b_rptr_q <= '0; b_cnt_q <= '0;
+      end else begin
+        if (b_push) begin
+          b_data_q[b_wptr_q] <= l2mem_wide_axi_resp_predelay.b;
+          b_due_q[b_wptr_q]  <= cycle_q + 64'(L2Latency);
+          b_wptr_q           <= (b_wptr_q == PtrW'(DelayDepth-1)) ? '0 : b_wptr_q + 1'b1;
+        end
+        if (b_pop)
+          b_rptr_q <= (b_rptr_q == PtrW'(DelayDepth-1)) ? '0 : b_rptr_q + 1'b1;
+        b_cnt_q <= b_cnt_q + (PtrW+1)'(b_push) - (PtrW+1)'(b_pop);
+      end
+    end
+
+    always_comb begin
+      // AW/W/AR pass through; the delay line owns the R/B handshakes.
+      l2mem_wide_axi_req_delayed         = l2mem_wide_axi_req_wo_atomics;
+      l2mem_wide_axi_req_delayed.r_ready = !r_full;
+      l2mem_wide_axi_req_delayed.b_ready = !b_full;
+
+      l2mem_wide_axi_resp_wo_atomics         = l2mem_wide_axi_resp_predelay;
+      l2mem_wide_axi_resp_wo_atomics.r       = r_data_q[r_rptr_q];
+      l2mem_wide_axi_resp_wo_atomics.r_valid = r_out_valid;
+      l2mem_wide_axi_resp_wo_atomics.b       = b_data_q[b_rptr_q];
+      l2mem_wide_axi_resp_wo_atomics.b_valid = b_out_valid;
+    end
+  end
+
   logic                      l2_req;
   logic                      l2_we;
   logic [AxiAddrWidth-1:0]   l2_addr;
@@ -224,8 +316,8 @@ module ara_soc import axi_pkg::*; import ara_pkg::*; #(
   ) i_axi_to_mem (
     .clk_i       (clk_i                         ),
     .rst_ni      (rst_ni                        ),
-    .axi_req_i   (l2mem_wide_axi_req_wo_atomics ),
-    .axi_resp_o  (l2mem_wide_axi_resp_wo_atomics),
+    .axi_req_i   (l2mem_wide_axi_req_delayed  ),
+    .axi_resp_o  (l2mem_wide_axi_resp_predelay),
     .mem_req_o   (l2_req                        ),
     .mem_gnt_i   (l2_req                        ), // Always available
     .mem_we_o    (l2_we                         ),
