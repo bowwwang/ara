@@ -66,7 +66,10 @@ int main() {
 
   int failed = 0;
   for (int v = 0; v < 3; ++v) {
-    if (v == VLXBLK && D == 1) {
+    if (0 && v == VLXBLK && D == 1) { // d1 ENABLED (task-2, 2026-08-25):
+      // semantically = vluxei, but vlxblk consumes raw codes natively while
+      // vluxei needs the byte-offset translation (widen+shift, 2x index
+      // bytes) -- the costs differ and must be measured, not assumed.
       printf("[vlxblk] skipped at D=1 (identical to vluxei by definition)\n");
       continue;
     }

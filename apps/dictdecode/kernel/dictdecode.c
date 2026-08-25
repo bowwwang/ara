@@ -47,7 +47,10 @@ void dictdecode_vlxblk(float *out, const float *dict, const uint16_t *codes,
   // Ara port limitation: the index-operand path streams at most ONE vector
   // register of indices per vlxblk (256 e16 at VLEN=4096). At d == 2 a
   // full-VLMAX chunk needs 512 indices, so cap the chunk at 512 elements.
-  const size_t chunk_max = (d == 2) ? (vlmax / 2) : vlmax;
+  // d == 1: one index per ELEMENT, so one e16 index register covers only
+  // vlmax/4 elements; d == 2: vlmax/2 (see below).
+  const size_t chunk_max =
+      (d == 1) ? (vlmax / 4) : (d == 2) ? (vlmax / 2) : vlmax;
 
   while (rem > 0) {
     const size_t gvl = (rem < chunk_max) ? rem : chunk_max;
@@ -57,7 +60,7 @@ void dictdecode_vlxblk(float *out, const float *dict, const uint16_t *codes,
     // chunk's index load / gather does not stall on WAR hazards against
     // the previous chunk's still-draining gather / store. Index register
     // LMUL: n_idx exceeds the e16/m1 VLMAX for d == 2 - use m2 there.
-    if (d == 2) {
+    if (d <= 2) {
       // KNOWN-OPEN (deferred): at blk_log2 = 1 the second of two
       // back-to-back vlxblk chunks gathers its first blocks with index 0
       // before the index stream arrives (RTL race in the port's index
