@@ -26,7 +26,48 @@ void vrfload_vlxblk(const float *dict, const uint16_t *codes,
   size_t vlmax;
   asm volatile("vsetvli %0, zero, e32, m8, ta, ma" : "=r"(vlmax));
 
+  // Flattened software-pipelined path (adopted 2026-08-25, uniform with
+  // Spatz): two chunks per iteration, fixed index registers v2/v3, each
+  // gather's index operand loaded two memory ops earlier -- the exposed
+  // per-chunk index round trip (the Q4 residual wall) is covered by the
+  // preceding gather. d >= 4 only: at d <= 2 the open blk_log2<=1 index
+  // race forbids in-flight index loads (workaround path below). n_idx =
+  // vlmax/d <= one e16 index register for every d >= 4, so the port
+  // limitation is satisfied by construction. Last-body preloads read past
+  // codes[] (harmless, values unused).
   unsigned int rem = n_codes * d;
+  if (d >= 4) {
+    const unsigned int nchunks = rem / (unsigned int)vlmax;
+    if ((rem % (unsigned int)vlmax) == 0 && !(nchunks & 1) && nchunks >= 2) {
+      const size_t n_idx = vlmax >> dsh;
+      asm volatile("vsetvli zero, %[n], e16, m1, ta, ma\n"
+                   "vle16.v v2, (%[c0])\n"
+                   "vle16.v v3, (%[c1])\n"
+                   :
+                   : [n] "r"(n_idx), [c0] "r"(codes), [c1] "r"(codes + n_idx)
+                   : "v2", "v3", "memory");
+      const uint16_t *pl = codes + 2 * n_idx;
+      unsigned int pairs = nchunks >> 1;
+      while (pairs-- > 0) {
+        asm volatile("vsetvli zero, %[g], e32, m8, ta, ma\n"
+                     "vlxblkei16.v v8, (%[dict]), v2\n"
+                     "vsetvli zero, %[n], e16, m1, ta, ma\n"
+                     "vle16.v v2, (%[c0])\n"
+                     "vsetvli zero, %[g], e32, m8, ta, ma\n"
+                     "vlxblkei16.v v16, (%[dict]), v3\n"
+                     "vsetvli zero, %[n], e16, m1, ta, ma\n"
+                     "vle16.v v3, (%[c1])\n"
+                     :
+                     : [g] "r"(vlmax), [n] "r"(n_idx), [dict] "r"(dict),
+                       [c0] "r"(pl), [c1] "r"(pl + n_idx)
+                     : "v2", "v3", "v8", "v9", "v10", "v11", "v12", "v13",
+                       "v14", "v15", "v16", "v17", "v18", "v19", "v20",
+                       "v21", "v22", "v23", "memory");
+        pl += 2 * n_idx;
+      }
+      return;
+    }
+  }
   unsigned int pong = 0;
 
   // Ara port limitation: the index-operand path streams at most ONE vector
