@@ -970,8 +970,8 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
 
               automatic logic [CVA6Cfg.PLEN-1:0] idx_final_paddr;
               // Per-transaction geometry: for regular indexed ops each index
-              // moves one element (single beat, size = vew). For VLXBLK each
-              // index moves one BLOCK of 2**(blk_log2 + vsew) bytes: issued as
+              // moves one element (single beat, size = vew). For VLXBLK/VSXBLK
+              // each index moves one BLOCK of 2**(blk_log2 + vsew) bytes: as
               // one AXI burst of full-width beats (or a single narrow beat if
               // the block is smaller than the bus). blk_log2 is carried in
               // pe_req_q.stride.
@@ -982,7 +982,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
               //  Indexed access  //
               //////////////////////
 
-              if (pe_req_q.op == VLXBLK) begin : blk_txn_geometry
+              if (pe_req_q.op == VLXBLK || pe_req_q.op == VSXBLK) begin : blk_txn_geometry
                 automatic logic [3:0] blk_bytes_log;
                 blk_bytes_log = pe_req_q.stride[3:0] + {2'b00, pe_req_q.vtype.vsew[1:0]};
                 idx_txn_bytes = 13'd1 << blk_bytes_log;
