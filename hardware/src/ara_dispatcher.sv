@@ -3426,6 +3426,47 @@ module ara_dispatcher import ara_pkg::*; import rvv_pkg::*; #(
                   end
                 end
               end
+              {7'h0D, 3'b000},
+              {7'h0D, 3'b101}: begin // vsxblkei8.v / vsxblkei16.v
+                // Indexed block STORE: the store counterpart of VLXBLK. Store
+                // data comes from vs3 (encoded in the vd/rd position); one
+                // index per block. Mirrors the VSXE (indexed store) path; the
+                // encoding has no vm field (unmasked).
+                is_vstore = 1'b1;
+
+                // Wait before acknowledging this instruction
+                acc_resp_o.req_ready = 1'b0;
+
+                // Store data source: vs3, in the same position as rd/vd.
+                ara_req.vs1         = instr.instr[11:7];
+                ara_req.use_vs1     = 1'b1;
+                ara_req.old_eew_vs1 = eew_q[instr.instr[11:7]];
+                ara_req.vm          = 1'b1;
+                ara_req.scalar_op   = acc_req_i.rs1;
+                ara_req.op          = VSXBLK;
+                ara_req.vs2         = instr.instr[24:20];
+                ara_req.use_vs2     = 1'b1;
+                ara_req.vtype.vsew  = csr_vtype_q.vsew;
+                ara_req.eew_vs2     = (instr.rtype.funct3 == 3'b000) ? EW8 : EW16;
+                ara_req.scale_vl    = 1'b0;
+                // Carry blk_log2 in the stride field (unused by indexed ops)
+                ara_req.stride      = elen_t'(csr_blklog2_q);
+                ara_req_valid       = 1'b1;
+
+                // Acknowledge to CVA6 only at completion (memory ops).
+                if (ara_resp_valid) begin
+                  acc_resp_o.req_ready  = 1'b1;
+                  acc_resp_o.resp_valid = 1'b1;
+                  acc_resp_o.exception  = ara_resp.exception;
+                  ara_req_valid         = 1'b0;
+                  if (ara_resp.exception.valid) begin
+                    csr_vstart_d = ara_resp.exception_vstart;
+                    // VSXBLK reads a VRF index operand (vs2) + store data
+                    // (vs1): flush on exception, like the indexed-store path.
+                    state_d = WAIT_IDLE_FLUSH;
+                  end
+                end
+              end
               default: begin
                 acc_resp_o.req_ready  = 1'b1;
                 acc_resp_o.resp_valid = 1'b1;

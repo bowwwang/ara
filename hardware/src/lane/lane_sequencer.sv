@@ -303,7 +303,7 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
         VFU_StoreUnit: begin
           pe_req_ready = !(operand_request_valid_o[StA] ||
             operand_request_valid_o[MaskM] ||
-            (pe_req.op == VSXE && operand_request_valid_o[SlideAddrGenA]));
+            (pe_req.op inside {VSXE, VSXBLK} && operand_request_valid_o[SlideAddrGenA]));
         end
         VFU_MaskUnit : begin
           pe_req_ready = !(operand_request_valid_o[AluA] ||
@@ -619,13 +619,18 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
 
           // Store indexed
           // TODO: add vstart support here
+          // For VSXBLK, one index serves a whole block of 2**blk_log2
+          // elements (blk_log2 carried in pe_req.stride), so the index
+          // stream is vl >> blk_log2 elements long instead of vl (mirrors
+          // the VLXBLK load path above).
           operand_request[SlideAddrGenA] = '{
             id       : pe_req.id,
             vs       : pe_req.vs2,
             eew      : pe_req.eew_vs2,
             conv     : pe_req.conversion_vs2,
             target_fu: MFPU_ADDRGEN,
-            vl       : pe_req.vl / NrLanes,
+            vl       : ((pe_req.op == VSXBLK) ? (pe_req.vl >> pe_req.stride[3:0])
+                                              : pe_req.vl) / NrLanes,
             scale_vl : pe_req.scale_vl,
             vstart   : vfu_operation_d.vstart,
             vtype    : pe_req.vtype,
@@ -635,9 +640,10 @@ module lane_sequencer import ara_pkg::*; import rvv_pkg::*; import cf_math_pkg::
           };
           // Since this request goes outside of the lane, we might need to request an
           // extra operand regardless of whether it is valid in this lane or not.
-          if (operand_request[SlideAddrGenA].vl * NrLanes != pe_req.vl)
+          if (operand_request[SlideAddrGenA].vl * NrLanes !=
+              ((pe_req.op == VSXBLK) ? (pe_req.vl >> pe_req.stride[3:0]) : pe_req.vl))
             operand_request[SlideAddrGenA].vl += 1;
-          operand_request_push[SlideAddrGenA] = pe_req.op == VSXE;
+          operand_request_push[SlideAddrGenA] = pe_req.op inside {VSXE, VSXBLK};
         end
 
         VFU_SlideUnit: begin

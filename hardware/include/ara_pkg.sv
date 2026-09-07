@@ -181,7 +181,10 @@ package ara_pkg;
     // [VLE:VLXE] range so is_load()/vfu() range checks cover it.
     VLE, VLSE, VLXBLK, VLXE,
     // Store instructions
-    VSE, VSSE, VSXE
+    // VSXBLK: custom indexed block store (the store counterpart of VLXBLK).
+    // Placed inside the [VSE:VSXE] range so is_store()/vfu() range checks
+    // cover it, mirroring VLXBLK in the load range.
+    VSE, VSSE, VSXBLK, VSXE
   } ara_op_e;
 
   // Return true if op is a load operation

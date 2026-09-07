@@ -309,7 +309,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
           lookahead_len_d     = (pe_req_i.vl - pe_req_i.vstart) << unsigned'(pe_req_i.vtype.vsew[1:0]);
 
           case (pe_req_i.op)
-            VLXE, VLXBLK, VSXE: begin
+            VLXE, VLXBLK, VSXE, VSXBLK: begin
               state_d = ADDRGEN_IDX_OP;
 
               // Load element pointers
@@ -337,10 +337,10 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
               endcase
 
               // Load element counter
-              // For VLXBLK this counts INDICES (one per block of
+              // For VLXBLK/VSXBLK this counts INDICES (one per block of
               // 2**blk_log2 elements; blk_log2 carried in pe_req.stride).
-              // NOTE: vstart != 0 is not supported for VLXBLK.
-              idx_op_cnt_d = (pe_req_i.op == VLXBLK)
+              // NOTE: vstart != 0 is not supported for VLXBLK/VSXBLK.
+              idx_op_cnt_d = (pe_req_i.op == VLXBLK || pe_req_i.op == VSXBLK)
                            ? (pe_req_i.vl >> pe_req_i.stride[3:0])
                            : (pe_req_i.vl - pe_req_i.vstart);
             end
@@ -359,7 +359,7 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
           // Strided: address = base + (vstart * stride)
           VLSE, VSSE: vaddr_start = lookahead_addr_se_q;
           // Indexed: let the next stage take care of vstart
-          VLXE, VLXBLK, VSXE: vaddr_start = pe_req_q.scalar_op;
+          VLXE, VLXBLK, VSXE, VSXBLK: vaddr_start = pe_req_q.scalar_op;
           default   : vaddr_start = '0;
         endcase // pe_req_q.op
 
@@ -477,10 +477,10 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
           endcase
 
           // Compose the address
-          // VLXBLK: the (zero-extended) index selects a BLOCK, scaled by the
-          // block byte size 2**(blk_log2 + vsew); regular indexed ops use the
-          // index as a byte offset.
-          if (pe_req_q.op == VLXBLK)
+          // VLXBLK/VSXBLK: the (zero-extended) index selects a BLOCK, scaled
+          // by the block byte size 2**(blk_log2 + vsew); regular indexed ops
+          // use the index as a byte offset.
+          if (pe_req_q.op == VLXBLK || pe_req_q.op == VSXBLK)
             idx_final_vaddr_d = pe_req_q.scalar_op
               + (idx_vaddr << (pe_req_q.stride[3:0] + pe_req_q.vtype.vsew[1:0]));
           else
