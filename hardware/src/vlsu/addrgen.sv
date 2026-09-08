@@ -159,6 +159,33 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
   );
   assign axi_addrgen_req_valid_o = !axi_addrgen_queue_empty;
 
+  // Per-transaction geometry for indexed ops, computed in its OWN always_comb so
+  // the AXI-request always_comb carries no extra pe_req_q reads (those extra
+  // combinational arcs tripped a Questa delta-cycle oscillation; Verilator's
+  // 2-state iteration hid it). For VLXBLK/VSXBLK one index moves a whole block
+  // of 2**(blk_log2+vsew) bytes; regular indexed ops move one element (size=vew).
+  logic [3:0]  idx_txn_size;   // AXI size (log2 bytes/beat)
+  logic [7:0]  idx_txn_len;    // AXI len (beats - 1)
+  logic [12:0] idx_txn_bytes;  // total bytes this transaction
+  always_comb begin : gen_idx_txn_geometry
+    automatic logic [3:0] blk_bytes_log;
+    blk_bytes_log = pe_req_q.stride[3:0] + {2'b00, pe_req_q.vtype.vsew[1:0]};
+    if (pe_req_q.op == VLXBLK || pe_req_q.op == VSXBLK) begin
+      idx_txn_bytes = 13'd1 << blk_bytes_log;
+      if (blk_bytes_log > $clog2(AxiDataWidth/8)) begin
+        idx_txn_size = $clog2(AxiDataWidth/8);
+        idx_txn_len  = (idx_txn_bytes >> $clog2(AxiDataWidth/8)) - 1;
+      end else begin
+        idx_txn_size = blk_bytes_log;
+        idx_txn_len  = '0;
+      end
+    end else begin
+      idx_txn_size  = {2'b00, axi_addrgen_q.vew[1:0]};
+      idx_txn_len   = '0;
+      idx_txn_bytes = 13'd1 << axi_addrgen_q.vew[1:0];
+    end
+  end
+
   //////////////////////////
   //  Indexed Memory Ops  //
   //////////////////////////
@@ -975,32 +1002,10 @@ module addrgen import ara_pkg::*; import rvv_pkg::*; #(
               // one AXI burst of full-width beats (or a single narrow beat if
               // the block is smaller than the bus). blk_log2 is carried in
               // pe_req_q.stride.
-              automatic logic [3:0]              idx_txn_size;   // AXI size (log2 bytes/beat)
-              automatic logic [7:0]              idx_txn_len;    // AXI len (beats - 1)
-              automatic logic [12:0]             idx_txn_bytes;  // total bytes this transaction
               //////////////////////
               //  Indexed access  //
               //////////////////////
 
-              if (pe_req_q.op == VLXBLK || pe_req_q.op == VSXBLK) begin : blk_txn_geometry
-                automatic logic [3:0] blk_bytes_log;
-                blk_bytes_log = pe_req_q.stride[3:0] + {2'b00, pe_req_q.vtype.vsew[1:0]};
-                idx_txn_bytes = 13'd1 << blk_bytes_log;
-                if (blk_bytes_log > $clog2(AxiDataWidth/8)) begin
-                  // Multi-beat burst of full-width beats
-                  idx_txn_size = $clog2(AxiDataWidth/8);
-                  idx_txn_len  = (idx_txn_bytes >> $clog2(AxiDataWidth/8)) - 1;
-                end else begin
-                  // Single beat, possibly narrower than the bus
-                  idx_txn_size = blk_bytes_log;
-                  idx_txn_len  = '0;
-                end
-              end : blk_txn_geometry
-              else begin : elem_txn_geometry
-                idx_txn_size  = {2'b00, axi_addrgen_q.vew[1:0]};
-                idx_txn_len   = '0;
-                idx_txn_bytes = 13'd1 << axi_addrgen_q.vew[1:0];
-              end : elem_txn_geometry
 
               // TODO: check if idx_vaddr_valid_q is stable
               if (idx_vaddr_valid_q) begin : if_idx_vaddr_valid_q
