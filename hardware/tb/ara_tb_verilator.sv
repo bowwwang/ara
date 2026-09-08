@@ -9,7 +9,6 @@
 module ara_tb_verilator #(
     parameter int unsigned NrLanes   = 0,
     parameter int unsigned VLEN      = 0,
-    parameter int unsigned L2Latency = 0,
     parameter int unsigned AxiMaxTrans = 4
   )(
     input  logic        clk_i,
@@ -31,7 +30,6 @@ module ara_tb_verilator #(
   ara_testharness #(
     .NrLanes     (NrLanes         ),
     .VLEN        (VLEN            ),
-    .L2Latency   (L2Latency       ),
     .AxiMaxTrans (AxiMaxTrans     ),
     .AxiAddrWidth(AxiAddrWidth    ),
     .AxiDataWidth(AxiWideDataWidth)

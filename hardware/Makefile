@@ -27,8 +27,7 @@ config_file := $(ROOT_DIR)/../config/$(config).mk
 include $(abspath $(ROOT_DIR)/../config/$(config).mk)
 
 # Added L2 access latency in cycles (sensitivity studies; 0 = pass-through).
-# Overridable per invocation: make verilate config=4_lanes l2_latency=64
-l2_latency ?= 0
+# Overridable per invocation: make verilate config=4_lanes
 
 # Outstanding-transaction knobs (MLP sensitivity studies). Raise BOTH:
 # the xbar cap and the addrgen burst-descriptor queue bind at the same value.
@@ -199,7 +198,6 @@ $(veril_library)/V$(veril_top): $(config_file) Makefile ../Bender.yml $(shell fi
 	$(veril_path)/verilator -f $(veril_library)/bender_script_$(config)           \
   -GNrLanes=$(nr_lanes)                                                         \
   -GVLEN=$(vlen)                                                                \
-  -GL2Latency=$(l2_latency)                                                     \
   -GAxiMaxTrans=$(axi_max_trans)                                                \
   -O3                                                                           \
   $(if $(trace),,--hierarchical) \
